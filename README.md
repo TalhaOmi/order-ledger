@@ -83,4 +83,3 @@ web/ (React) ──fetch──> src/app.ts (Express + zod)
 - **One bank statement at a time.** Importing replaces the previous one.
 - **Exceptions are shown but cannot be resolved** (accepted or written off) in the app.
 - SQLite uses `node:sqlite`, which Node still labels experimental, so a warning prints on start.
-- The React page is covered by jsdom tests and a production build, but I have not clicked through it in a real browser.
