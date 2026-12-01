@@ -1,0 +1,6 @@
+Date,Reference,Order,Amount,Description
+2026-10-10,PAY-2001,ORD-1001,"1,000.00",Northwind Builders
+2026-10-21,PAY-2002,ORD-1001,"1,500.00",Northwind Builders
+2026-10-18,PAY-2003,ORD-1002,580.00,Lakeshore Supply
+2026-10-27,,,250.00,E-transfer no memo
+2026-11-05,TXN-778,,99.00,Unknown deposit
