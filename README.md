@@ -1,9 +1,9 @@
 # Order Ledger
 
 A small order and repayment ledger with a reconciliation check against a bank statement.
-Node + TypeScript API, SQLite persistence, CSV bank import, and a React page. 74 tests.
+Node + TypeScript API, SQLite persistence, CSV bank import, and a React page. 98 tests.
 
-![status](https://img.shields.io/badge/tests-74%20passing-brightgreen) ![node](https://img.shields.io/badge/node-%3E%3D22.13-blue)
+![status](https://img.shields.io/badge/tests-98%20passing-brightgreen) ![node](https://img.shields.io/badge/node-%3E%3D22.13-blue)
 
 ## What it does
 
@@ -74,6 +74,49 @@ web/ (React) ──fetch──> src/app.ts (Express + zod)
                  src/store.ts (Memory | SQLite)    src/csv.ts (statement parser)
 ```
 
+## MCP server (per-user tokens)
+
+An [MCP](https://modelcontextprotocol.io) server over the same ledger, built with the official TypeScript SDK, so an AI client can list orders, inspect one, run the reconciliation and (optionally) record data. Each user has a token and sees only their own data.
+
+```bash
+# 1. create users (the token is printed once; only its hash is stored)
+npm run mcp:user -- add alice --name "Alice" --demo     # --demo loads the sample data
+npm run mcp:user -- add bob --read-only                 # read-only: write tools are not even listed
+npm run mcp:user -- list
+npm run mcp:user -- revoke bob                          # takes effect immediately, data is kept
+
+# 2. start the server
+npm run mcp:http        # http://127.0.0.1:3002/mcp  (MCP_PORT, HOST, MCP_DATA_DIR to change)
+```
+
+| Tool | Access | What it does |
+| --- | --- | --- |
+| `list_orders` | read | Orders with paid, outstanding and status. Filter by `status` or `customer`, page with `limit` and `offset` |
+| `get_order` | read | One order plus all its repayments |
+| `run_reconciliation` | read | Compare repayments to the user's bank statement (`toleranceDays`) |
+| `add_order` | write | Create an order |
+| `add_repayment` | write | Record a repayment, rejected on overpayment |
+| `import_bank_statement` | write | Replace the statement from CSV text |
+
+Connect a client:
+
+```bash
+# Claude Code (HTTP)
+claude mcp add --transport http order-ledger http://127.0.0.1:3002/mcp --header "Authorization: Bearer <token>"
+```
+
+For clients that launch a local process (stdio), run `src/mcp/server-stdio.ts` with `LEDGER_TOKEN=<token>` and `MCP_DATA_DIR` set to an absolute path in the client's config. For example, command `npx`, args `["tsx", "<abs path>/src/mcp/server-stdio.ts"]`. On Windows the command may need to be `npx.cmd`.
+
+**How isolation works**
+- Every request must carry `Authorization: Bearer <token>`. Missing or unknown tokens get `401`.
+- The token maps to one user, and **each user has their own SQLite file** (`data/mcp/users/<id>.db`). The tools take no user id, so there is nothing to tamper with and no query that could reach another user's rows. User ids are restricted to `[a-z0-9_-]` and the resolved path is checked to stay inside the data directory.
+- The HTTP endpoint is stateless: a fresh server and transport are created for each request and bound to the authenticated user, so there are no sessions to hijack.
+- Tokens are 256-bit random values. Only a SHA-256 hash is stored, comparison is constant-time, and `users.json` is written with mode 600. Revoking is picked up without a restart.
+- The audit log records the user and tool name only, never arguments or tokens.
+- The server binds to `127.0.0.1` and checks the `Host` header against DNS rebinding. Business-rule failures (overpayment, unknown order, bad CSV rows) come back as readable tool errors the model can act on.
+
+**MCP limits**: a token grants everything its user can do (only a read-only flag exists, no finer scopes); no rate limiting, token expiry or rotation (revoke and re-issue); plain HTTP, so put TLS in front before exposing it beyond localhost (and set `HOST` and `MCP_ALLOWED_HOSTS`); run one server process per data directory. The MCP tests are transpile-only under Jest (the SDK's types exhaust ts-jest's type checker); `npm run typecheck` still checks them.
+
 ## Known limits
 
 - **One-to-one matching only.** A single bank deposit that pays several repayments, or the reverse, is not matched.
@@ -83,3 +126,4 @@ web/ (React) ──fetch──> src/app.ts (Express + zod)
 - **One bank statement at a time.** Importing replaces the previous one.
 - **Exceptions are shown but cannot be resolved** (accepted or written off) in the app.
 - SQLite uses `node:sqlite`, which Node still labels experimental, so a warning prints on start.
+- The React page is covered by jsdom tests and a production build, but I have not clicked through it in a real browser.

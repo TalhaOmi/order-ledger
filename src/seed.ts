@@ -5,6 +5,11 @@ import { BankLine } from "./types";
 /** Demo data. The bank side has deliberate problems so the reconciliation view has something to show. */
 export function seedLedger(store: Store): Ledger {
   const l = new Ledger(store);
+  seedDemoInto(l);
+  return l;
+}
+
+export function seedDemoInto(l: Ledger): void {
   l.addOrder({ id: "ORD-1001", customer: "Northwind Builders", amountCents: 250_000, createdAt: "2026-10-01" });
   l.addOrder({ id: "ORD-1002", customer: "Lakeshore Supply", amountCents: 120_050, createdAt: "2026-10-08" });
   l.addOrder({ id: "ORD-1003", customer: "Northwind Builders", amountCents: 75_000, createdAt: "2026-10-15" });
@@ -13,7 +18,6 @@ export function seedLedger(store: Store): Ledger {
   l.addRepayment({ id: "PAY-2003", orderId: "ORD-1002", amountCents: 60_000, paidAt: "2026-10-18" });
   l.addRepayment({ id: "PAY-2004", orderId: "ORD-1003", amountCents: 25_000, paidAt: "2026-10-25" });
   l.addRepayment({ id: "PAY-2005", orderId: "ORD-1002", amountCents: 10_000, paidAt: "2026-11-02" });
-  return l;
 }
 
 export const SEED_BANK: BankLine[] = [

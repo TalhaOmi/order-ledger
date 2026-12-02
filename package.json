@@ -12,9 +12,13 @@
     "test": "jest",
     "test:watch": "jest --watch",
     "typecheck": "tsc --noEmit",
-    "check": "npm run typecheck && npm test && npm run build:web"
+    "check": "npm run typecheck && npm test && npm run build:web",
+    "mcp:http": "tsx src/mcp/server-http.ts",
+    "mcp:stdio": "tsx src/mcp/server-stdio.ts",
+    "mcp:user": "tsx src/mcp/cli.ts"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "express": "^4.21.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
