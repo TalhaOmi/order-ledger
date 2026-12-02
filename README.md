@@ -21,6 +21,8 @@ npm install
 npm run dev        # API on :3001 and the React page on http://localhost:5173
 ```
 
+On Windows PowerShell, if `npm` is blocked with "running scripts is disabled", run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once (or use `npm.cmd`).
+
 Or as one process: `npm start` builds the page and serves it from the API at http://localhost:3001.
 
 The first run loads demo data. Set `SEED_DEMO=0` to start empty. Other settings: `PORT` (3001), `DB_PATH` (`data/ledger.db`).
@@ -31,6 +33,15 @@ npm test           # Jest: node tests plus React tests in jsdom
 npm run typecheck
 npm run check      # typecheck + tests + web build (what CI runs)
 ```
+
+## Demo
+
+The demo data is built to show every kind of reconciliation problem.
+
+1. `npm run dev`, then open http://localhost:5173. The banner is red: PAY-2003 is $600.00 in the ledger but $580.00 at the bank, PAY-2005 never reached the bank, and TXN-778 is a bank credit with no ledger entry.
+2. Under "Matched", PAY-2004 was paired on amount and date because the bank line has no reference. Set the date tolerance to 0 and it becomes an exception.
+3. Try a repayment larger than the outstanding balance to see the validation error.
+4. For the MCP server, create two users (`npm run mcp:user -- add alice --demo` and `npm run mcp:user -- add bob`), start `npm run mcp:http`, and connect a client with each token. Alice sees the demo orders, Bob sees nothing, and Bob asking for `ORD-1001` gets "Unknown order".
 
 ## How reconciliation works
 
@@ -126,4 +137,3 @@ For clients that launch a local process (stdio), run `src/mcp/server-stdio.ts` w
 - **One bank statement at a time.** Importing replaces the previous one.
 - **Exceptions are shown but cannot be resolved** (accepted or written off) in the app.
 - SQLite uses `node:sqlite`, which Node still labels experimental, so a warning prints on start.
-- The React page is covered by jsdom tests and a production build, but I have not clicked through it in a real browser.
