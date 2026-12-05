@@ -5,3 +5,6 @@ data
 *.db-wal
 *.db-shm
 coverage
+.claude/settings.local.json
+.claude/worktrees/
+*.log

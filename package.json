@@ -12,10 +12,15 @@
     "test": "jest",
     "test:watch": "jest --watch",
     "typecheck": "tsc --noEmit",
-    "check": "npm run typecheck && npm test && npm run build:web",
+    "check": "npm run typecheck && npm test && npm run build:web && npm run check:secrets",
     "mcp:http": "tsx src/mcp/server-http.ts",
     "mcp:stdio": "tsx src/mcp/server-stdio.ts",
-    "mcp:user": "tsx src/mcp/cli.ts"
+    "mcp:user": "tsx src/mcp/cli.ts",
+    "check:secrets": "node scripts/check-secrets.mjs --all",
+    "hooks:install": "git config core.hooksPath .githooks",
+    "demo:reset": "tsx src/mcp/demo-reset.ts",
+    "eval": "tsx evals/reconcile-eval.ts",
+    "bench": "tsx evals/bench.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",

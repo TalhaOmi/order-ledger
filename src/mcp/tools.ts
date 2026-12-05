@@ -2,6 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { parseBankCsv } from "../csv";
 import { LedgerError, ValidationError } from "../errors";
+import { IDEMPOTENCY_KEY, recordRepayment } from "../idempotency";
 import { reconcile } from "../reconcile";
 import { orderInput, reconcileQuery, repaymentInput } from "../schemas";
 import type { Tenants } from "./tenants";
@@ -130,15 +131,21 @@ export function createLedgerMcpServer({ user, tenants, log = (l) => console.erro
     "add_repayment",
     {
       title: "Add repayment",
-      description: "Record a repayment against an order. Rejected if it exceeds the outstanding balance.",
-      inputSchema: repaymentInput.shape,
+      description:
+        "Record a repayment against an order. Rejected if it exceeds the outstanding balance. " +
+        "Pass a unique idempotencyKey (for example a UUID) so that retrying after a timeout cannot record the payment twice: " +
+        "a repeat with the same key and details returns the original result with replayed=true.",
+      inputSchema: {
+        ...repaymentInput.shape,
+        idempotencyKey: z.string().regex(IDEMPOTENCY_KEY, "1-255 visible ASCII characters, no spaces").optional()
+      },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false }
     },
-    (args) =>
+    ({ idempotencyKey, ...args }) =>
       run("add_repayment", () => {
-        const ledger = tenants.ledger(user.id);
-        const repayment = ledger.createRepayment(args);
-        return { repayment, order: ledger.summary(repayment.orderId) };
+        const outcome = recordRepayment(tenants.ledger(user.id), tenants.store(user.id), args, idempotencyKey);
+        const { repayment, ...order } = outcome.body;
+        return { repayment, order, replayed: outcome.replayed };
       })
   );
 

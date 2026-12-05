@@ -12,6 +12,7 @@ const tenants = new Tenants(dataDir);
 const app = createMcpHttpApp({
   registry,
   tenants,
+  rateLimit: process.env.MCP_RATE_LIMIT ? { max: Number(process.env.MCP_RATE_LIMIT), windowMs: 60_000 } : undefined,
   allowedHosts: process.env.MCP_ALLOWED_HOSTS?.split(",").map((h) => h.trim()).filter(Boolean)
 });
 

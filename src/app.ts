@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { parseBankCsv } from "./csv";
 import { LedgerError, ValidationError } from "./errors";
+import { recordRepayment } from "./idempotency";
 import { Ledger } from "./ledger";
 import { reconcile } from "./reconcile";
 import { orderInput, reconcileQuery, repaymentInput } from "./schemas";
@@ -40,9 +41,11 @@ export function createApp({ ledger, store, staticDir }: AppDeps) {
     res.status(201).json(ledger.summary(order.id));
   });
 
+  /** Send `Idempotency-Key: <unique string>` to make retries safe. See src/idempotency.ts. */
   app.post("/api/repayments", (req, res) => {
-    const repayment = ledger.createRepayment(parse(repaymentInput, req.body));
-    res.status(201).json(ledger.summary(repayment.orderId));
+    const outcome = recordRepayment(ledger, store, parse(repaymentInput, req.body), req.header("idempotency-key"));
+    if (outcome.replayed) res.setHeader("Idempotent-Replayed", "true");
+    res.status(outcome.status).json(outcome.body);
   });
 
   app.get("/api/bank-statement", (_req, res) => res.json(store.bankLines()));

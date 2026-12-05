@@ -53,16 +53,22 @@ export function reconcile(ledger: Ledger, bankLines: BankLine[], opts: Reconcile
 
   // ---- pass 2: amount + date ---------------------------------------------
   const candidates: { repayment: number; bank: number; diff: number }[] = [];
+  // Only bank lines with the same amount can match, so index them once instead of scanning all of them per repayment.
+  const bankByAmount = new Map<number, number[]>();
+  bankLines.forEach((b, bi) => {
+    if (usedBank.has(bi) || claimed(b)) return;
+    const bucket = bankByAmount.get(b.amountCents);
+    if (bucket) bucket.push(bi);
+    else bankByAmount.set(b.amountCents, [bi]);
+  });
   repayments.forEach((r, ri) => {
     if (usedRepayment.has(r.id)) return;
-    bankLines.forEach((b, bi) => {
-      if (usedBank.has(bi)) return;
-      if (claimed(b)) return;
-      if (b.amountCents !== r.amountCents) return;
-      if (b.orderId !== undefined && b.orderId !== r.orderId) return;
+    for (const bi of bankByAmount.get(r.amountCents) ?? []) {
+      const b = bankLines[bi]!;
+      if (b.orderId !== undefined && b.orderId !== r.orderId) continue;
       const diff = dayDiff(r.paidAt, b.date);
       if (diff <= toleranceDays) candidates.push({ repayment: ri, bank: bi, diff });
-    });
+    }
   });
   candidates.sort((a, b) => a.diff - b.diff || a.repayment - b.repayment || a.bank - b.bank);
   for (const c of candidates) {

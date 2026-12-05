@@ -3,6 +3,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import express, { NextFunction, Request, Response } from "express";
 import { createLedgerMcpServer } from "./tools";
 import type { Tenants } from "./tenants";
+import { RateLimiter } from "./ratelimit";
 import { bearerToken, McpUser, TokenRegistry } from "./tokens";
 
 export interface McpHttpDeps {
@@ -11,6 +12,8 @@ export interface McpHttpDeps {
   log?: (line: string) => void;
   /** Host header names accepted (DNS-rebinding protection). Defaults to localhost names. */
   allowedHosts?: string[];
+  /** Requests allowed per user per window. Default 120 per minute. */
+  rateLimit?: { max: number; windowMs: number };
 }
 
 const rpcError = (res: Response, status: number, code: number, message: string) =>
@@ -21,7 +24,8 @@ const rpcError = (res: Response, status: number, code: number, message: string) 
  * transport created just for that request and bound to that user. No session ids means there is
  * nothing to steal or replay across users.
  */
-export function createMcpHttpApp({ registry, tenants, log = (l) => console.error(l), allowedHosts }: McpHttpDeps) {
+export function createMcpHttpApp({ registry, tenants, log = (l) => console.error(l), allowedHosts, rateLimit }: McpHttpDeps) {
+  const limiter = new RateLimiter(rateLimit?.max ?? 120, rateLimit?.windowMs ?? 60_000);
   const app = express();
   app.disable("x-powered-by");
   app.use(hostHeaderValidation(allowedHosts ?? ["localhost", "127.0.0.1", "[::1]"]));
@@ -34,6 +38,12 @@ export function createMcpHttpApp({ registry, tenants, log = (l) => console.error
     if (!user) {
       res.setHeader("WWW-Authenticate", 'Bearer realm="order-ledger"');
       return rpcError(res, 401, -32001, "Unauthorized: send a valid token as 'Authorization: Bearer <token>'");
+    }
+    // After authentication, so anonymous callers cannot use up a real user's allowance.
+    const wait = limiter.check(user.id);
+    if (wait > 0) {
+      res.setHeader("Retry-After", String(wait));
+      return rpcError(res, 429, -32002, `Too many requests: retry in ${wait}s`);
     }
     (req as Request & { mcpUser: McpUser }).mcpUser = user;
     next();

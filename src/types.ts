@@ -58,3 +58,14 @@ export interface ReconciliationReport {
   totals: { ledgerCents: Cents; bankCents: Cents; differenceCents: Cents };
   invariant: { ordersCents: Cents; repaymentsCents: Cents; outstandingCents: Cents; holds: boolean };
 }
+
+/** A remembered outcome for an Idempotency-Key, so a retried request gets the original answer. */
+export interface IdempotencyRecord {
+  key: string;
+  /** sha256 of the request, to catch a key being reused for a different request. */
+  requestHash: string;
+  status: number;
+  /** The original response body, as JSON text. */
+  body: string;
+  createdAt: number; // epoch ms
+}

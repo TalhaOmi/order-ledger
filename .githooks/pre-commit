@@ -1,0 +1,6 @@
+#!/bin/sh
+# Enable once per clone with: npm run hooks:install
+node scripts/check-secrets.mjs --staged || {
+  echo "Commit blocked by the secret scan. Fix the files above and commit again."
+  exit 1
+}

@@ -54,9 +54,14 @@ const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
  * Required columns: amount, date (YYYY-MM-DD). Optional: ref, order.
  * Collects every row problem and throws one ValidationError listing them.
  */
+/** Bank files are untrusted. References and order ids come back out through the API and MCP tools, so they must be plain identifiers, never sentences. */
+export const SAFE_IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:/#-]{0,63}$/;
+export const MAX_BANK_ROWS = 10_000;
+
 export function parseBankCsv(text: string): BankLine[] {
   const rows = parseCsv(text);
   if (rows.length === 0) throw new ValidationError(["CSV is empty"]);
+  if (rows.length - 1 > MAX_BANK_ROWS) throw new ValidationError([`CSV has ${rows.length - 1} rows; the limit is ${MAX_BANK_ROWS}`]);
   const header = rows[0]!.map(norm);
   const col = (k: keyof typeof ALIASES) => header.findIndex((h) => ALIASES[k].includes(h));
   const [iRef, iOrder, iAmount, iDate] = [col("ref"), col("orderId"), col("amount"), col("date")];
@@ -80,6 +85,12 @@ export function parseBankCsv(text: string): BankLine[] {
     }
     const ref = iRef >= 0 ? (r[iRef] ?? "").trim() : "";
     const orderId = iOrder >= 0 ? (r[iOrder] ?? "").trim() : "";
+    for (const [label, v] of [["reference", ref], ["order", orderId]] as const) {
+      if (v && !SAFE_IDENTIFIER.test(v)) {
+        errors.push(`Row ${n}: ${label} must be a short identifier (letters, digits, . _ : / # -, up to 64 characters)`);
+        return;
+      }
+    }
     const line: BankLine = { amountCents, date };
     if (ref) line.ref = ref;
     if (orderId) line.orderId = orderId;

@@ -3,6 +3,8 @@ import { LedgerError } from "./errors";
 import { MemoryStore, Store } from "./store";
 import { Cents, Order, OrderSummary, Repayment } from "./types";
 
+const ID_SEQ = { ORD: /^ORD-(\d+)$/, PAY: /^PAY-(\d+)$/ };
+
 const isPositiveInt = (n: number): boolean => Number.isSafeInteger(n) && n > 0;
 
 /**
@@ -12,20 +14,39 @@ const isPositiveInt = (n: number): boolean => Number.isSafeInteger(n) && n > 0;
 export class Ledger {
   private orders = new Map<string, Order>();
   private repayments = new Map<string, Repayment>();
+  /** Running figures so each write is O(1) instead of rescanning every repayment. Rebuilt by reload(). */
+  private paid = new Map<string, Cents>();
+  private seq = { ORD: 1000, PAY: 2000 };
 
   constructor(private readonly store: Store = new MemoryStore()) {
-    for (const o of store.orders()) this.orders.set(o.id, o);
-    for (const r of store.repayments()) this.repayments.set(r.id, r);
+    this.reload();
+  }
+
+  /** Re-reads everything from the store. Used to recover if a surrounding transaction rolled back. */
+  reload(): void {
+    this.orders.clear();
+    this.repayments.clear();
+    this.paid.clear();
+    this.seq = { ORD: 1000, PAY: 2000 };
+    for (const o of this.store.orders()) this.trackOrder(o);
+    for (const r of this.store.repayments()) this.trackRepayment(r);
+  }
+
+  private trackOrder(o: Order): void {
+    this.orders.set(o.id, o);
+    const m = ID_SEQ.ORD.exec(o.id);
+    if (m) this.seq.ORD = Math.max(this.seq.ORD, Number(m[1]));
+  }
+
+  private trackRepayment(r: Repayment): void {
+    this.repayments.set(r.id, r);
+    this.paid.set(r.orderId, (this.paid.get(r.orderId) ?? 0) + r.amountCents);
+    const m = ID_SEQ.PAY.exec(r.id);
+    if (m) this.seq.PAY = Math.max(this.seq.PAY, Number(m[1]));
   }
 
   nextId(prefix: "ORD" | "PAY"): string {
-    const ids = prefix === "ORD" ? this.orders.keys() : this.repayments.keys();
-    let max = prefix === "ORD" ? 1000 : 2000;
-    for (const id of ids) {
-      const m = new RegExp(`^${prefix}-(\\d+)$`).exec(id);
-      if (m) max = Math.max(max, Number(m[1]));
-    }
-    return `${prefix}-${max + 1}`;
+    return `${prefix}-${this.seq[prefix] + 1}`;
   }
 
   addOrder(order: Order): Order {
@@ -35,7 +56,7 @@ export class Ledger {
     if (!isValidIsoDate(order.createdAt)) throw new LedgerError("Order date must be YYYY-MM-DD");
     const saved = { ...order };
     this.store.insertOrder(saved);
-    this.orders.set(saved.id, saved);
+    this.trackOrder(saved);
     return { ...saved };
   }
 
@@ -52,7 +73,7 @@ export class Ledger {
     }
     const saved = { ...repayment };
     this.store.insertRepayment(saved);
-    this.repayments.set(saved.id, saved);
+    this.trackRepayment(saved);
     return { ...saved };
   }
 
@@ -65,9 +86,7 @@ export class Ledger {
   }
 
   paidFor(orderId: string): Cents {
-    let sum = 0;
-    for (const r of this.repayments.values()) if (r.orderId === orderId) sum += r.amountCents;
-    return sum;
+    return this.paid.get(orderId) ?? 0;
   }
 
   outstandingFor(orderId: string): Cents {
@@ -86,7 +105,15 @@ export class Ledger {
   }
 
   summaries(): OrderSummary[] {
-    return [...this.orders.keys()].map((id) => this.summary(id));
+    // One pass over repayments instead of one pass per order (which grows with orders x repayments).
+    const paid = new Map<string, Cents>();
+    for (const r of this.repayments.values()) paid.set(r.orderId, (paid.get(r.orderId) ?? 0) + r.amountCents);
+    return [...this.orders.values()].map((order) => {
+      const paidCents = paid.get(order.id) ?? 0;
+      const outstandingCents = order.amountCents - paidCents;
+      const status = outstandingCents === 0 ? "paid" : paidCents === 0 ? "unpaid" : "partial";
+      return { order: { ...order }, paidCents, outstandingCents, status };
+    });
   }
 
   totalOrdersCents(): Cents {

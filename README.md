@@ -1,9 +1,9 @@
 # Order Ledger
 
 A small order and repayment ledger with a reconciliation check against a bank statement.
-Node + TypeScript API, SQLite persistence, CSV bank import, and a React page. 98 tests.
+Node + TypeScript API, SQLite persistence, CSV bank import, and a React page. 223 tests.
 
-![status](https://img.shields.io/badge/tests-98%20passing-brightgreen) ![node](https://img.shields.io/badge/node-%3E%3D22.13-blue)
+![status](https://img.shields.io/badge/tests-223%20passing-brightgreen) ![node](https://img.shields.io/badge/node-%3E%3D22.13-blue)
 
 ## What it does
 
@@ -31,7 +31,7 @@ Try `samples/bank-statement.csv` with the upload button to reproduce the demo re
 ```bash
 npm test           # Jest: node tests plus React tests in jsdom
 npm run typecheck
-npm run check      # typecheck + tests + web build (what CI runs)
+npm run check      # typecheck + tests + web build + secret scan (what CI runs)
 ```
 
 ## Demo
@@ -60,13 +60,15 @@ Anything left is an exception: missing in bank, missing in ledger, amount mismat
 | GET | `/api/orders` | Orders with paid, outstanding and status |
 | POST | `/api/orders` | `{customer, amountCents, id?, createdAt?}`, id and date default |
 | GET | `/api/repayments` | All repayments |
-| POST | `/api/repayments` | `{orderId, amountCents, id?, paidAt?}` |
+| POST | `/api/repayments` | `{orderId, amountCents, id?, paidAt?}`; send an `Idempotency-Key` header to make retries safe (see below) |
 | GET | `/api/bank-statement` | The imported statement |
 | PUT | `/api/bank-statement` | Raw `text/csv` body, replaces the statement atomically |
 | GET | `/api/reconcile?toleranceDays=3` | Reconciliation report |
 | GET | `/api/health` | Liveness |
 
-Errors are JSON: `400` validation (with a `details` list, one entry per problem, row numbers for CSV), `404` unknown order, `409` duplicate id or overpayment, `413` body too large.
+Errors are JSON: `400` validation (with a `details` list, one entry per problem, row numbers for CSV), `404` unknown order, `409` duplicate id or overpayment, `413` body too large, `422` idempotency key reused for a different request.
+
+**Safe retries.** If a client times out on `POST /api/repayments` it cannot tell whether the payment was recorded. Send `Idempotency-Key: <unique string>` (a UUID works) and retry freely: a repeat with the same key and details records nothing new and returns the original response with `Idempotent-Replayed: true`. The same key with different details is a `422`. Failed requests are not remembered, so you can fix the request and reuse the key. Keys are kept for 24 hours. A different key means a different payment, even with identical details.
 
 CSV columns (header names are flexible): a date as `YYYY-MM-DD` and an amount are required; reference and order are optional. Credits only.
 
@@ -76,6 +78,8 @@ CSV columns (header names are flexible): a date as `YYYY-MM-DD` and an amount ar
 - **Rules live in `Ledger`, storage behind a `Store` interface** (`MemoryStore` for tests, `SqliteStore` in production). A write goes to the store first and memory second, so a failed write cannot leave the two out of step.
 - **The database enforces the basics too**: foreign keys and `amount > 0` checks, so a bug in the app layer cannot store a payment for a missing order.
 - **Validation at the edge** with zod (`src/schemas.ts`); unknown fields are rejected.
+- **Retries are safe**: the payment and its idempotency key are saved in one transaction (`src/idempotency.ts`).
+- More reasoning in [docs/decisions.md](docs/decisions.md); threat notes in [SECURITY.md](SECURITY.md).
 
 ```
 web/ (React) ──fetch──> src/app.ts (Express + zod)
@@ -106,7 +110,7 @@ npm run mcp:http        # http://127.0.0.1:3002/mcp  (MCP_PORT, HOST, MCP_DATA_D
 | `get_order` | read | One order plus all its repayments |
 | `run_reconciliation` | read | Compare repayments to the user's bank statement (`toleranceDays`) |
 | `add_order` | write | Create an order |
-| `add_repayment` | write | Record a repayment, rejected on overpayment |
+| `add_repayment` | write | Record a repayment, rejected on overpayment. Optional `idempotencyKey` makes retries safe |
 | `import_bank_statement` | write | Replace the statement from CSV text |
 
 Connect a client:
@@ -126,7 +130,65 @@ For clients that launch a local process (stdio), run `src/mcp/server-stdio.ts` w
 - The audit log records the user and tool name only, never arguments or tokens.
 - The server binds to `127.0.0.1` and checks the `Host` header against DNS rebinding. Business-rule failures (overpayment, unknown order, bad CSV rows) come back as readable tool errors the model can act on.
 
-**MCP limits**: a token grants everything its user can do (only a read-only flag exists, no finer scopes); no rate limiting, token expiry or rotation (revoke and re-issue); plain HTTP, so put TLS in front before exposing it beyond localhost (and set `HOST` and `MCP_ALLOWED_HOSTS`); run one server process per data directory. The MCP tests are transpile-only under Jest (the SDK's types exhaust ts-jest's type checker); `npm run typecheck` still checks them.
+**MCP limits**: a token grants everything its user can do (only a read-only flag exists, no finer scopes); a per-user in-memory rate limit but no token expiry or rotation (revoke and re-issue); plain HTTP, so put TLS in front before exposing it beyond localhost (and set `HOST` and `MCP_ALLOWED_HOSTS`); run one server process per data directory. The MCP tests are transpile-only under Jest (the SDK's types exhaust ts-jest's type checker); `npm run typecheck` still checks them.
+
+## Working on this repo with Claude Code
+
+The project carries its own Claude Code setup, so a new session starts with the right context and guard rails.
+
+- **`CLAUDE.md`**: goal, stack, rules (integer cents, no user ids in MCP tools, never touch tokens), commands and gotchas.
+- **Commands**: `/verify` runs `npm run check`; `/review-diff` reviews the current diff for money, error codes, auth and isolation; `/add-edge-case-test <rule>` writes rounding, duplicate, retry, overpayment and bad-date tests; `/add-mcp-tool <name> <what it does>` adds a tool with the isolation rules built in.
+- **Hook** (`.claude/hooks/protect-secrets.mjs`): blocks edits to the token registry, `data/`, `.env` and database files, and tells Claude to use `npm run mcp:user` or `npm run demo:reset -- --yes` instead. Covered by tests.
+- **Typecheck hook** (`.claude/hooks/typecheck-after-edit.mjs`): after an edit to a `.ts`/`.tsx` file it runs `tsc` and feeds errors straight back.
+- **Permissions** (`.claude/settings.json`): safe commands pre-approved; reading or editing `.env`, `users.json` and `data/` and force-pushing are denied.
+- **Secret scan**: `npm run check:secrets` (part of `npm run check` and CI). Run `npm run hooks:install` once per clone to also run it before every commit.
+- **Demo reset**: stop the servers, then `npm run demo:reset -- --yes` wipes the demo data and prints fresh tokens for `alice` (with data) and `bob` (empty).
+- **Parallel work**: [docs/worktrees.md](docs/worktrees.md) explains Git worktrees, with a 10-minute practice exercise.
+
+## Built with Claude Code
+
+This repo was built with Claude Code, directed by me through a written spec, rules in `CLAUDE.md`, and tests that had to pass before any change counted as done.
+
+- **Spec first.** Money is integer cents; a bank line that quotes a repayment id belongs to that repayment; amount-and-date matches are suggestions, never silent; each MCP user gets their own database; a retried payment must not be recorded twice.
+- **Rejected on purpose.** Floats for money (0.29 * 100 is 28.999999999999996). One shared database with a `user_id` column (one missed `WHERE` leaks data; separate files cannot). Plain-text tokens (SHA-256 hashes instead). Auto-accepting fuzzy bank matches (they hide real discrepancies). MCP sessions (stateless has no session id to steal). Answering an idempotent retry with a 409 (the client needs the first result).
+- **Guard rails on the agent itself:** `CLAUDE.md` rules, a hook that blocks edits to tokens, `data/` and `.env`, deny rules for reading them, a typecheck after every TypeScript edit, and `/review-diff` before committing anything that touches money, auth or isolation (see below).
+- **A bug the tests missed.** The stdio MCP test launched the `tsx` binary from `node_modules/.bin`. It passed on Linux and failed on Windows, where that file is a `.cmd` shim. Only running the suite on the real machine exposed it. Lesson: a green run on one OS does not prove another.
+- **A bug the tests caught.** The amount parser accepted `12,3456,.5` because it stripped commas anywhere. An edge-case test found it.
+- **A slowdown nobody asked about, found by measuring.** See "Performance".
+
+## Quality checks
+
+`npm run check` runs everything below, and CI runs the same command.
+
+| Layer | What it proves | Where |
+|---|---|---|
+| Unit and API tests | Money rules, validation, error codes, persistence, CSV import | `tests/*.test.ts` |
+| Edge cases | Rounding (every cent 1..50000 round-trips), duplicates, retries, overpayment, bad dates | `rounding`, `duplicates`, `idempotency` tests |
+| Isolation tests | One user can never read, write, reconcile or replay another user's data; read-only users get no write tools | `tests/mcp.test.ts` |
+| Reconciliation eval | Scores the matcher against generated data with a known right answer | `npm run eval`, `tests/eval.test.ts` |
+| Guard rail tests | Hostile CSV input, rate limit, secrets, the Claude Code hooks | `guardrails`, `secrets`, `hooks` tests |
+| Typecheck, build, secret scan | Types hold, the page builds, no token or key is committed | `npm run check` |
+
+**The eval.** `evals/dataset.ts` generates a ledger and bank statement with a known correct answer (seeded, so every run is identical): payments the bank references, payments only the amount and date can match, identical-amount look-alikes, payments that never arrived, unrelated credits, and decoy credits with the same amount weeks away. `npm run eval` scores five seeds. It fails if a reference match is wrong, if anything is matched to a payment that never arrived, or if a match is labelled with the wrong method. The eval is itself tested: deliberately broken matchers (one that ignores references, one with no real date window) must fail it. That second case caught a real blind spot in the first version of the dataset, which had no decoys.
+Current result on 5 seeds: 100% on all five measures. Read that as "no regressions on these scenarios", not as a general accuracy claim, because the data is synthetic.
+
+## Guard rails
+
+- **Untrusted bank files.** A statement's reference and order columns come back out through the API and MCP tools, so a hostile file could try to smuggle instructions to the model that reads them. References and order ids must be short plain identifiers (letters, digits and `. _ : / # -`, up to 64 characters), the free-text description column is never read, and a statement is capped at 10,000 rows. A bad row rejects the whole import.
+- **Rate limit.** Each MCP user gets 120 requests a minute by default (`MCP_RATE_LIMIT` to change), answered with `429` and `Retry-After`. It is applied after authentication, so anonymous traffic cannot use up a real user's allowance. It is in memory, so it resets when the server restarts.
+- **Tokens and secrets.** Hashed tokens, per-user databases, secret scan before every commit and in CI, and the Claude Code hook and deny rules above.
+- **Paged, capped tool output.** `list_orders` returns at most 200 rows per call.
+
+## Performance
+
+I measured before changing anything. Reconciling 4,364 repayments took 923 ms, and growth was worse than linear. Profiling found two causes: the amount-and-date pass compared every repayment with every bank line, and the order summaries rescanned every repayment for every order. Recording a repayment also rescanned all ids and balances (8,000 inserts took 28 s).
+
+The fixes are an index of bank lines by amount, one-pass summaries, and running totals and id counters in `Ledger`. Before and after, the reconciliation output was compared byte for byte on three seeded datasets and was identical. Now: 4,364 repayments in about 26 to 86 ms, 55,000 in about 0.4 s, and 5,000 inserts under 3 s as a test budget. Run `npm run bench` to measure on your machine. Timings vary by machine, so the tests use generous budgets.
+
+## Not applicable, on purpose
+
+- **Fine-tuning.** The project contains no model. The matcher is deterministic rules, which is what you want for money: the same input gives the same answer, and every decision can be explained.
+- **An LLM-in-the-loop eval** (does an agent pick the right tool?). That needs a model key to run, which this repo does not assume. The tool contracts are tested directly instead, and it is the natural next step.
 
 ## Known limits
 
